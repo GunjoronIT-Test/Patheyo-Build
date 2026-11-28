@@ -88,7 +88,7 @@ jobs:
             echo "keyPassword=$(esc "$KEY_PASSWORD")"
           } > keystore.properties
 
-      # ১) Debug APK (ক্র্যাশ স্ক্রিন সবসময় চালু)
+      # ১) Debug APK
       - name: "বিল্ড ১ — Debug APK"
         working-directory: ${{ env.PROJECT_DIR }}
         run: |
@@ -96,7 +96,7 @@ jobs:
           mkdir -p "$GITHUB_WORKSPACE/out"
           cp app/build/outputs/apk/debug/*.apk "$GITHUB_WORKSPACE/out/${ZIP_STEM}-debug.apk"
 
-      # ২) মিডিয়াম রিলিজ — R8 বন্ধ (~১৪–১৬ MB), ক্র্যাশ স্ক্রিন বন্ধ। ইউজারদের কাছে এটাই যাবে।
+      # ২) মিডিয়াম রিলিজ — R8 বন্ধ (~১৪–১৬ MB), ক্র্যাশ স্ক্রিন বন্ধ। নিরাপদ বিকল্প (R8-এ সমস্যা হলে এটা দিন)।
       - name: "বিল্ড ২ — মিডিয়াম রিলিজ (R8 বন্ধ)"
         if: env.KEYSTORE_BASE64 != ''
         working-directory: ${{ env.PROJECT_DIR }}
@@ -104,12 +104,13 @@ jobs:
           ./gradlew clean assembleRelease -PminifyRelease=false -PshowCrashScreen=false --stacktrace -Dorg.gradle.jvmargs="-Xmx4g -Dfile.encoding=UTF-8"
           cp app/build/outputs/apk/release/*.apk "$GITHUB_WORKSPACE/out/${ZIP_STEM}-release-medium.apk"
 
-      # ৩) কম্প্যাক্ট রিলিজ — R8 পুরো চালু (~৮ MB), ক্র্যাশ স্ক্রিন চালু। ভাঙলে কারণ ফোনের পর্দায় দেখাবে।
-      - name: "বিল্ড ৩ — কম্প্যাক্ট রিলিজ (R8 চালু + ক্র্যাশ স্ক্রিন)"
+      # ৩) কম্প্যাক্ট রিলিজ — R8 পুরো চালু (~৮–৯ MB)। ক্র্যাশ স্ক্রিন gradle.properties-এর showCrashScreen মেনে চলে (এখন false = বন্ধ)।
+      #    সমস্যা খুঁজতে চালু করতে: নিচের কমান্ডে -PshowCrashScreen=true যোগ করুন (docs/CRASH_SCREEN.md)। ইউজারদের জন্য এই APK-ই দিন।
+      - name: "বিল্ড ৩ — কম্প্যাক্ট রিলিজ (R8 চালু)"
         if: env.KEYSTORE_BASE64 != ''
         working-directory: ${{ env.PROJECT_DIR }}
         run: |
-          ./gradlew clean assembleRelease -PminifyRelease=true -PshowCrashScreen=true --stacktrace -Dorg.gradle.jvmargs="-Xmx4g -Dfile.encoding=UTF-8"
+          ./gradlew clean assembleRelease -PminifyRelease=true --stacktrace -Dorg.gradle.jvmargs="-Xmx4g -Dfile.encoding=UTF-8"
           cp app/build/outputs/apk/release/*.apk "$GITHUB_WORKSPACE/out/${ZIP_STEM}-release-compact.apk"
           # নাম-বদলের ম্যাপ — ক্র্যাশের লেখা (স্ট্যাক ট্রেস) পড়ার জন্য লাগে
           cp app/build/outputs/mapping/release/mapping.txt "$GITHUB_WORKSPACE/out/${ZIP_STEM}-compact-mapping.txt" || true
