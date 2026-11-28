@@ -11,9 +11,9 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 60
 
-    # Secrets না থাকলে ফাঁকা থাকবে; তখন শুধু সাধারণ debug কী দিয়ে debug APK তৈরি হবে (Google সাইন-ইন চলবে না)
+    # Secrets না থাকলে ফাঁকা থাকবে; তখন শুধু সাধারণ debug কী দিয়ে debug APK তৈরি হবে (রিলিজ APK বানানো হবে না)
     env:
       KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
       KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
@@ -61,7 +61,7 @@ jobs:
       - name: Gradle ক্যাশ
         uses: gradle/actions/setup-gradle@v4
 
-      # ✅ আপনার patheyo-key.jks বসানো — debug APK এই কী দিয়ে সাইন হবে (SHA-1 = 02:F9:60…)
+      # ✅ আপনার patheyo-key.jks বসানো — debug ও release APK এই কী দিয়ে সাইন হবে (SHA-1 = 02:F9:60…)
       # পেস্টের সময় ঢোকা অদৃশ্য ফাঁকা/নতুন লাইন বাদ দেয়, কী-ফাইল খোলা যায় কি না আগে যাচাই করে (ভুল হলে পরিষ্কার বার্তা)
       - name: সাইনিং কী বসানো ও যাচাই (Secrets থেকে)
         if: env.KEYSTORE_BASE64 != ''
@@ -88,35 +88,56 @@ jobs:
             echo "keyPassword=$(esc "$KEY_PASSWORD")"
           } > keystore.properties
 
-      - name: Debug APK বিল্ড
+      # ১) Debug APK (ক্র্যাশ স্ক্রিন সবসময় চালু)
+      - name: "বিল্ড ১ — Debug APK"
         working-directory: ${{ env.PROJECT_DIR }}
-        run: ./gradlew assembleDebug --stacktrace -Dorg.gradle.jvmargs="-Xmx4g -Dfile.encoding=UTF-8"
+        run: |
+          ./gradlew assembleDebug --stacktrace -Dorg.gradle.jvmargs="-Xmx4g -Dfile.encoding=UTF-8"
+          mkdir -p "$GITHUB_WORKSPACE/out"
+          cp app/build/outputs/apk/debug/*.apk "$GITHUB_WORKSPACE/out/${ZIP_STEM}-debug.apk"
+
+      # ২) মিডিয়াম রিলিজ — R8 বন্ধ (~১৪–১৬ MB), ক্র্যাশ স্ক্রিন বন্ধ। ইউজারদের কাছে এটাই যাবে।
+      - name: "বিল্ড ২ — মিডিয়াম রিলিজ (R8 বন্ধ)"
+        if: env.KEYSTORE_BASE64 != ''
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          ./gradlew clean assembleRelease -PminifyRelease=false -PshowCrashScreen=false --stacktrace -Dorg.gradle.jvmargs="-Xmx4g -Dfile.encoding=UTF-8"
+          cp app/build/outputs/apk/release/*.apk "$GITHUB_WORKSPACE/out/${ZIP_STEM}-release-medium.apk"
+
+      # ৩) কম্প্যাক্ট রিলিজ — R8 পুরো চালু (~৮ MB), ক্র্যাশ স্ক্রিন চালু। ভাঙলে কারণ ফোনের পর্দায় দেখাবে।
+      - name: "বিল্ড ৩ — কম্প্যাক্ট রিলিজ (R8 চালু + ক্র্যাশ স্ক্রিন)"
+        if: env.KEYSTORE_BASE64 != ''
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          ./gradlew clean assembleRelease -PminifyRelease=true -PshowCrashScreen=true --stacktrace -Dorg.gradle.jvmargs="-Xmx4g -Dfile.encoding=UTF-8"
+          cp app/build/outputs/apk/release/*.apk "$GITHUB_WORKSPACE/out/${ZIP_STEM}-release-compact.apk"
+          # নাম-বদলের ম্যাপ — ক্র্যাশের লেখা (স্ট্যাক ট্রেস) পড়ার জন্য লাগে
+          cp app/build/outputs/mapping/release/mapping.txt "$GITHUB_WORKSPACE/out/${ZIP_STEM}-compact-mapping.txt" || true
 
       - name: গোপন ফাইল মুছে ফেলা
         if: always()
         run: |
           rm -f "$PROJECT_DIR/keystore.properties" "$RUNNER_TEMP/release.jks"
 
-      # ✅ নতুন: APK কোন SHA-1 দিয়ে সাইন হলো — Firebase-এর 02:F9:60:21… এর সাথে মিলতে হবে
+      # APK কোন SHA-1 দিয়ে সাইন হলো — Firebase-এর 02:F9:60:21… এর সাথে মিলতে হবে
       - name: সাইনিং SHA-1 দেখানো
         run: |
           APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n 1)
-          for APK in "$PROJECT_DIR"/app/build/outputs/apk/debug/*.apk "$GITHUB_WORKSPACE"/out/*.apk; do
+          for APK in "$GITHUB_WORKSPACE"/out/*.apk; do
             [ -f "$APK" ] || continue
             echo "== $APK"
             "$APKSIGNER" verify --print-certs "$APK" | grep -i "SHA-1" || true
           done
 
-      - name: APK-গুলো গুছিয়ে নাম দেওয়া
-        run: |
-          mkdir -p out
-          cp "$PROJECT_DIR"/app/build/outputs/apk/debug/*.apk "out/${ZIP_STEM}-debug.apk"
-          ls -la out
+      - name: আউটপুট তালিকা
+        run: ls -la out
 
       - name: APK আপলোড
         uses: actions/upload-artifact@v4
         with:
           name: ${{ env.ZIP_STEM }}-apk
-          path: out/*.apk
+          path: |
+            out/*.apk
+            out/*-mapping.txt
           if-no-files-found: error
           retention-days: 30
