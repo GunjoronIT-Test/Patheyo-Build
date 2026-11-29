@@ -133,6 +133,7 @@ jobs:
       - name: আউটপুট তালিকা
         run: ls -la out
 
+      # সব APK একসাথে (এক জিপে)
       - name: APK আপলোড
         uses: actions/upload-artifact@v4
         with:
@@ -140,5 +141,32 @@ jobs:
           path: |
             out/*.apk
             out/*-mapping.txt
+          if-no-files-found: error
+          retention-days: 30
+
+      # আলাদা আলাদা APK (জিপ ছাড়া) — archive: false দিলে ফাইলের নামই ডাউনলোডের নাম হয়
+      - name: "আলাদা আপলোড — Debug"
+        uses: actions/upload-artifact@v7
+        with:
+          path: out/${{ env.ZIP_STEM }}-debug.apk
+          archive: false
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: "আলাদা আপলোড — মিডিয়াম রিলিজ (R8 বন্ধ)"
+        if: env.KEYSTORE_BASE64 != ''
+        uses: actions/upload-artifact@v7
+        with:
+          path: out/${{ env.ZIP_STEM }}-release-medium.apk
+          archive: false
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: "আলাদা আপলোড — কম্প্যাক্ট রিলিজ (R8 চালু)"
+        if: env.KEYSTORE_BASE64 != ''
+        uses: actions/upload-artifact@v7
+        with:
+          path: out/${{ env.ZIP_STEM }}-release-compact.apk
+          archive: false
           if-no-files-found: error
           retention-days: 30
